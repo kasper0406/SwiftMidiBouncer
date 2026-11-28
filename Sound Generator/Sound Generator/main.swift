@@ -212,21 +212,47 @@ let instruments = [
     )
 ]
 
+func resolveAvailableInstruments(_ specs: [InstrumentSpec], cwd: String) -> [InstrumentSpec] {
+    let available = specs.filter { spec in
+        if FileManager.default.fileExists(atPath: spec.url.path) {
+            return true
+        }
+        fputs("Warning: Skipping missing instrument file '\(spec.url.path)'\n", stderr)
+        return false
+    }
+    if available.isEmpty {
+        fputs("Error: No instrument .exs files found under '\(cwd)/instruments'\n", stderr)
+        exit(1)
+    }
+    return available
+}
+
 switch CommandLine.arguments[1] {
 case "generate_random":
+    guard CommandLine.arguments.count >= 5,
+          let samplesPerInstrument = Int(CommandLine.arguments[4]),
+          samplesPerInstrument > 0 else {
+        fputs("Usage: ./sound_generator generate_random <output_dir> <partition_number> <samples_per_instrument>\n", stderr)
+        exit(1)
+    }
     let partitionNumber = CommandLine.arguments[3]
-    let samplesPerInstrument = Int(CommandLine.arguments[4])!
+    let availableInstruments = resolveAvailableInstruments(instruments, cwd: cwd)
     try play_random(
         partitionNumber: partitionNumber,
         samplesPerInstrument: samplesPerInstrument,
-        instruments: instruments,
+        instruments: availableInstruments,
         datasetDirectory: outputDirectory)
 
 case "from_midi":
+    guard CommandLine.arguments.count >= 4 else {
+        fputs("Usage: ./sound_generator from_midi <output_dir> <midi_file>\n", stderr)
+        exit(1)
+    }
     let midiFile = URL(fileURLWithPath: CommandLine.arguments[3])
-    try generate_from_midi(midiFile: midiFile, instruments: instruments, outputDirectory: outputDirectory)
+    let availableInstruments = resolveAvailableInstruments(instruments, cwd: cwd)
+    try generate_from_midi(midiFile: midiFile, instruments: availableInstruments, outputDirectory: outputDirectory)
 
 default:
-    print("Unknown option '\(CommandLine.arguments[1])'")
+    fputs("Unknown option '\(CommandLine.arguments[1])'\n", stderr)
     exit(1)
 }

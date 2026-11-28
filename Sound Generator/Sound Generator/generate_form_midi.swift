@@ -8,19 +8,26 @@
 import Foundation
 import AVFoundation
 
-func transpositionRange(_ instrument: InstrumentSpec, _ events: [MidiEvent]) -> ClosedRange<Int> {
-    var minNote: Int = 255
-    var maxNote: Int = 0
+func transpositionRange(_ instrument: InstrumentSpec, _ events: [MidiEvent]) -> ClosedRange<Int>? {
+    var minNote: Int?
+    var maxNote: Int?
     for event in events {
         if case let MidiEvent.NoteEvent(_, note) = event {
-            minNote = min(Int(note.key), minNote)
-            maxNote = max(Int(note.key), maxNote)
+            let key = Int(note.key)
+            minNote = minNote.map { min($0, key) } ?? key
+            maxNote = maxNote.map { max($0, key) } ?? key
         }
     }
-    let lowerBound = -(minNote - instrument.keyRange.lowerBound)
-    let upperBound = instrument.keyRange.upperBound - maxNote
-    // Limit the transposition range to 7 keys (an octave) in either direction
-    return max(-7, lowerBound) ... min(upperBound, 7)
+    guard let minNote, let maxNote else {
+        return nil
+    }
+    let lowerBound = max(-7, instrument.keyRange.lowerBound - minNote)
+    let upperBound = min(7, instrument.keyRange.upperBound - maxNote)
+    guard lowerBound <= upperBound else {
+        return nil
+    }
+    // Limit the transposition range to 7 semitones in either direction
+    return lowerBound ... upperBound
 }
 
 func generate_from_midi(midiFile: URL, instruments: [InstrumentSpec], outputDirectory: URL) throws {
@@ -31,6 +38,7 @@ func generate_from_midi(midiFile: URL, instruments: [InstrumentSpec], outputDire
 
     for instrument in instruments {
         let instrumentCopy = try createTemporaryCopyOfFile(originalFilePath: instrument.url)
+        defer { try? FileManager.default.removeItem(at: instrumentCopy) }
         try renderer.useInstrument(instrumentPack: instrumentCopy, instrument.gainCorrection)
 
         for track in 0..<trackCount {
@@ -43,12 +51,21 @@ func generate_from_midi(midiFile: URL, instruments: [InstrumentSpec], outputDire
                 continue
             }
 
-            let transpositions = transpositionRange(instrument, originalEvents)
+            guard let transpositions = transpositionRange(instrument, originalEvents) else {
+                print("Skipping track \(track) as its note range cannot fit \(instrument.keyRange) within ±7 semitones")
+                continue
+            }
             print("Doing transpositions \(transpositions) for track \(track)")
 
             renderer.transpose(trackSelect: track, amount: transpositions.lowerBound)
+            var currentShift = transpositions.lowerBound
+            defer {
+                if currentShift != 0 {
+                    renderer.transpose(trackSelect: track, amount: -currentShift)
+                }
+            }
             for transposition in transpositions {
-                print("Bouncinng transposition \(transposition) for track \(track)")
+                print("Bouncing transposition \(transposition) for track \(track)")
                 renderer.pickRandomEffectPreset()
 
                 let instrumentName = "\(instrument.category)_\(instrument.sampleName)"
@@ -57,18 +74,16 @@ func generate_from_midi(midiFile: URL, instruments: [InstrumentSpec], outputDire
                 let csvOutputFile = outputDirectory.appending(path: "\(fileName).csv")
 
                 try renderer.generateAac(outputUrl: aacOutputFile)
-                let skipDuration = try SampleRenderer.normalizeAudioFile(audioFileUrl: aacOutputFile)
+                try SampleRenderer.normalizeAudioFile(audioFileUrl: aacOutputFile)
 
                 let csvString = noteEventsToCsv(events: try renderer.getStagedEvents(trackSelect: track))
                 try csvString.write(to: csvOutputFile, atomically: false, encoding: .utf8)
 
                 if transposition != transpositions.upperBound {
                     renderer.transpose(trackSelect: track, amount: 1)
+                    currentShift += 1
                 }
             }
-            renderer.transpose(trackSelect: track, amount: -transpositions.upperBound)
         }
-
-        try FileManager.default.removeItem(at: instrumentCopy)
     }
 }

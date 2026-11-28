@@ -42,12 +42,73 @@ func roundToDecimal(_ value: Double, places: Int) -> Double {
     return round(value * multiplier) / multiplier
 }
 
+struct TempoSegment {
+    let startBeat: Double
+    let startSeconds: Double
+    var bpm: Double
+}
+
+struct TempoMap {
+    private let segments: [TempoSegment]
+
+    init(events: [MidiEvent], defaultTempo: Double = 120.0) {
+        var tempoEvents: [(beat: Double, order: Int, bpm: Double)] = []
+        for (index, event) in events.enumerated() {
+            if case let .MessageEvent(timestamp, .Tempo(bpm)) = event,
+               bpm.isFinite && bpm > 0.0 {
+                tempoEvents.append((beat: timestamp, order: index, bpm: bpm))
+            }
+        }
+        tempoEvents.sort { lhs, rhs in
+            if lhs.beat == rhs.beat {
+                return lhs.order < rhs.order
+            }
+            return lhs.beat < rhs.beat
+        }
+
+        var built: [TempoSegment] = [
+            TempoSegment(startBeat: 0.0, startSeconds: 0.0, bpm: defaultTempo)
+        ]
+        for change in tempoEvents {
+            let beat = max(0.0, change.beat)
+            var last = built[built.count - 1]
+            if beat == last.startBeat {
+                last.bpm = change.bpm
+                built[built.count - 1] = last
+            } else {
+                let elapsedSeconds = (beat - last.startBeat) * 60.0 / last.bpm
+                built.append(TempoSegment(
+                    startBeat: beat,
+                    startSeconds: last.startSeconds + elapsedSeconds,
+                    bpm: change.bpm
+                ))
+            }
+        }
+        self.segments = built
+    }
+
+    func seconds(forBeat beat: Double) -> Double {
+        var low = 0
+        var high = segments.count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if segments[mid].startBeat <= beat {
+                low = mid
+            } else {
+                high = mid - 1
+            }
+        }
+        let segment = segments[low]
+        return segment.startSeconds + (beat - segment.startBeat) * 60.0 / segment.bpm
+    }
+}
+
 func beatsToSeconds(_ beats: Double, _ tempo: Double) -> Double {
     return roundToDecimal(beats / (tempo / 60.0), places: 2)
 }
 
 func noteEventsToCsv(events: [MidiEvent]) -> String {
-    var tempo = 120.0
+    let tempoMap = TempoMap(events: events)
 
     var csv = ""
     for event in events {
@@ -55,14 +116,15 @@ func noteEventsToCsv(events: [MidiEvent]) -> String {
         case .NoteEvent(_, let note):
             let velocityFraction = String(format: "%.2f", Double(note.velocity)/127.0)
 
-            let timeInSeconds = beatsToSeconds(note.time, tempo)
-            let durationInSeconds = beatsToSeconds(note.duration, tempo)
+            let startSeconds = tempoMap.seconds(forBeat: note.time)
+            let endSeconds = tempoMap.seconds(forBeat: note.time + note.duration)
+            let timeInSeconds = roundToDecimal(startSeconds, places: 2)
+            let durationInSeconds = roundToDecimal(max(0.0, endSeconds - startSeconds), places: 2)
 
             csv += "\(timeInSeconds),\(durationInSeconds),\(note.key),\(velocityFraction)\n"
         case .MessageEvent(_, let message):
             switch message {
             case .Tempo(let newTempo):
-                tempo = newTempo
                 csv += "%tempo=\(newTempo)\n"
             case .TimeSignature(let newTimeSignature):
                 csv += "%timeSignature=\(newTimeSignature.notesPerBar)/\(newTimeSignature.noteValue)\n"

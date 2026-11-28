@@ -31,25 +31,40 @@ struct Note: Comparable {
     let velocity: UInt8
 
     static func <(_ note1: Note, _ note2: Note) -> Bool {
-        if note1.time == note2.time {
-            return note1.key == note2.key
+        if note1.time != note2.time {
+            return note1.time < note2.time
         }
-        return note1.time < note2.time
-    }
-
-    static func ==(_ note1: Note, _ note2: Note) -> Bool {
-        return note1.time == note2.time && note1.key == note2.key
+        if note1.key != note2.key {
+            return note1.key < note2.key
+        }
+        if note1.duration != note2.duration {
+            return note1.duration < note2.duration
+        }
+        return note1.velocity < note2.velocity
     }
 }
 
-enum EffectSettingsDescription {
+enum EffectSettingsDescription: Equatable {
     case Eq(String)
     case Compressor(String)
     case Reverb(String)
     case TimePitch(String)
+
+    func order() -> Int {
+        switch self {
+        case .Eq:
+            return 0
+        case .Compressor:
+            return 1
+        case .Reverb:
+            return 2
+        case .TimePitch:
+            return 3
+        }
+    }
 }
 
-enum Message {
+enum Message: Equatable {
     case Tempo(Double)
     case TimeSignature(TimeSignature)
     case EffectSettings(EffectSettingsDescription)
@@ -60,8 +75,8 @@ enum Message {
             return 0
         case .TimeSignature:
             return 1
-        case .EffectSettings:
-            return 2
+        case .EffectSettings(let effect):
+            return 2 + effect.order()
         }
     }
 }
@@ -95,15 +110,15 @@ enum MidiEvent: Comparable {
                 return true // `MessageEvent` goes first
             }
         }
-        return time1 <= time2
+        return time1 < time2
     }
 
     static func ==(_ event1: MidiEvent, _ event2: MidiEvent) -> Bool {
         switch (event1, event2) {
-        case let (.NoteEvent(_, note1), .NoteEvent(_, note2)):
-            return note1 == note2
+        case let (.NoteEvent(ts1, note1), .NoteEvent(ts2, note2)):
+            return ts1 == ts2 && note1 == note2
         case let (.MessageEvent(ts1, msg1), .MessageEvent(ts2, msg2)):
-            return ts1 == ts2 && msg1.order() == msg2.order()
+            return ts1 == ts2 && msg1 == msg2
         default:
             return false
         }
@@ -202,11 +217,12 @@ class SampleRenderer {
         eq.bypass = Double.random(in: 0.0...1.0) < 0.5 // Bypass 50% of the time
         let a = Double.random(in: 0.5...1)
         let b = Double.random(in: 0.5...1)
-        let numBands: Double = Double(eq.bands.endIndex + 1)
+        let numBands: Double = Double(eq.bands.count)
         for (i, band) in eq.bands.enumerated() {
             let fraction: Double = 4 * Double.pi
             let wave1: Double = sin((a * numBands * Double(i)) / fraction)
             let wave2: Double = sin((b * 2 * numBands * Double(i)) / fraction)
+            band.bypass = false
             band.gain = Float(2 * (wave1 + wave2))
         }
 
@@ -270,7 +286,8 @@ class SampleRenderer {
 
         // Reverb
         var reverbSettings = "bypass=\(reverb.bypass)"
-        reverbSettings += ",preset=\(reverb.auAudioUnit.currentPreset!.name)"
+        let presetName = reverb.auAudioUnit.currentPreset?.name ?? "none"
+        reverbSettings += ",preset=\(presetName)"
         reverbSettings += ",wet_dry_mix=" + String(format: "%.2f", reverb.wetDryMix)
         let reverbEvent = Message.EffectSettings(EffectSettingsDescription.Reverb(reverbSettings))
 
@@ -285,15 +302,19 @@ class SampleRenderer {
     func useInstrument(instrumentPack: URL, _ gainCorrection: Float?) throws {
         try sampler.loadInstrument(at: instrumentPack)
         // print("Loaded instrument at \(instrumentPack)")
-        if let gain = gainCorrection {
-            sampler.overallGain = gain
-        }
+        sampler.overallGain = gainCorrection ?? 0.0
     }
 
     func setTempoAndTimeSignature(tempo: Double, timeSignature: TimeSignature) {
         sequencer.tempoTrack.addEvent(AVExtendedTempoEvent(tempo: tempo), at: 0.0)
 
-        let timeSignatureData = Data([ UInt8(timeSignature.notesPerBar), UInt8(timeSignature.noteValue) ])
+        let denominatorPower = UInt8(round(log2(Double(max(1, timeSignature.noteValue)))))
+        let timeSignatureData = Data([
+            UInt8(timeSignature.notesPerBar),
+            denominatorPower,
+            24,
+            8
+        ])
         sequencer.tempoTrack.addEvent(AVMIDIMetaEvent(
             type: AVMIDIMetaEvent.EventType.timeSignature,
             data: timeSignatureData),
@@ -310,9 +331,13 @@ class SampleRenderer {
         // Ensure that the note is not already being played in the desired time interval
         // If it is, we will just ignore this staged event
         var noteAlreadyPlaying = false
-        track.enumerateEvents(in: AVBeatRange(start: note.time, length: note.duration), using: { event, _, _ in
-            if let existingEvent = event as?AVMIDINoteEvent {
-                if existingEvent.key == note.key {
+        let noteStart = note.time
+        let noteEnd = note.time + note.duration
+        track.enumerateEvents(in: AVBeatRange(start: 0.0, length: max(0.0, noteEnd)), using: { event, timestamp, _ in
+            if let existingEvent = event as? AVMIDINoteEvent, existingEvent.key == note.key {
+                let existingStart = timestamp.pointee
+                let existingEnd = existingStart + existingEvent.duration
+                if existingStart < noteEnd && existingEnd > noteStart {
                     noteAlreadyPlaying = true
                     return
                 }
@@ -339,10 +364,14 @@ class SampleRenderer {
     }
 
     func transpose(trackSelect: Int, amount: Int) {
+        guard trackSelect >= 0 && trackSelect < sequencer.tracks.count else {
+            return
+        }
         let track = sequencer.tracks[trackSelect]
         track.enumerateEvents(in: AVBeatRange(start: 0.0, length: 999999999999.0), using: { event, _, _ in
-            if let midiEvent = event as?AVMIDINoteEvent {
-                midiEvent.key = UInt32(Int(midiEvent.key) + amount)
+            if let midiEvent = event as? AVMIDINoteEvent {
+                let shifted = min(127, max(0, Int(midiEvent.key) + amount))
+                midiEvent.key = UInt32(shifted)
             }
         })
     }
@@ -351,7 +380,7 @@ class SampleRenderer {
      Returns all the staged nodes ordered by the time they start playing
      */
     func getStagedEvents(trackSelect: Int = 0) throws -> [MidiEvent] {
-        if sequencer.tracks.isEmpty {
+        guard trackSelect >= 0 && trackSelect < sequencer.tracks.count else {
             return []
         }
         let track = sequencer.tracks[trackSelect]
@@ -400,7 +429,7 @@ class SampleRenderer {
         events.append(contentsOf: getEffectSettingsEvents().map({ message in MidiEvent.MessageEvent(0.0, message) }))
 
         if encounteredUnknownEvent {
-            print("Warning: Encountered unknown event")
+            fputs("Warning: Encountered unknown event\n", stderr)
             // throw NSError(domain: "SampleGenerator", code: 1, userInfo: nil)
         }
 
@@ -450,8 +479,10 @@ class SampleRenderer {
 
         sequencer.currentPositionInSeconds = 0
         var maxTrackLengthInSeconds = 0.0
+        let hasSoloedTrack = sequencer.tracks.contains { $0.isSoloed }
         sequencer.tracks.forEach { track in
-            if track.isMuted {
+            let isActive = !track.isMuted && (!hasSoloedTrack || track.isSoloed)
+            if !isActive {
                 track.destinationAudioUnit = nil
             } else {
                 track.destinationAudioUnit = sampler
@@ -494,17 +525,22 @@ class SampleRenderer {
 
         // Create a format for processing
         let processingFormat = inputFile!.processingFormat
-        let frameCount = UInt32(inputFile!.length)
-        let buffer = AVAudioPCMBuffer(pcmFormat: processingFormat, frameCapacity: frameCount)!
+        let totalFrames = inputFile!.length
+        guard totalFrames > 0, let frameCount = UInt32(exactly: totalFrames),
+              let buffer = AVAudioPCMBuffer(pcmFormat: processingFormat, frameCapacity: frameCount) else {
+            return
+        }
 
         // Read the entire file into the buffer
         try inputFile!.read(into: buffer, frameCount: frameCount)
+        let actualFrames = Int(buffer.frameLength)
+        guard actualFrames > 0 else { return }
 
         // Find the peak level
         guard let channelData = buffer.floatChannelData else { return }
         var maxAmplitude: Float = 0.0
 
-        for frame in 0..<Int(frameCount) {
+        for frame in 0..<actualFrames {
             for channel in 0..<Int(buffer.format.channelCount) {
                 let absAmplitude = abs(channelData[channel][frame])
                 maxAmplitude = max(maxAmplitude, absAmplitude)
@@ -515,7 +551,7 @@ class SampleRenderer {
         let gain = maxAmplitude > 0 ? 1.0 / maxAmplitude : 0.0
 
         // Apply gain to each sample
-        for frame in 0..<Int(frameCount) {
+        for frame in 0..<actualFrames {
             for channel in 0..<Int(buffer.format.channelCount) {
                 channelData[channel][frame] *= gain
             }
