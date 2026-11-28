@@ -217,11 +217,12 @@ class SampleRenderer {
         eq.bypass = Double.random(in: 0.0...1.0) < 0.5 // Bypass 50% of the time
         let a = Double.random(in: 0.5...1)
         let b = Double.random(in: 0.5...1)
-        let numBands: Double = Double(eq.bands.endIndex + 1)
+        let numBands: Double = Double(eq.bands.count)
         for (i, band) in eq.bands.enumerated() {
             let fraction: Double = 4 * Double.pi
             let wave1: Double = sin((a * numBands * Double(i)) / fraction)
             let wave2: Double = sin((b * 2 * numBands * Double(i)) / fraction)
+            band.bypass = false
             band.gain = Float(2 * (wave1 + wave2))
         }
 
@@ -285,7 +286,8 @@ class SampleRenderer {
 
         // Reverb
         var reverbSettings = "bypass=\(reverb.bypass)"
-        reverbSettings += ",preset=\(reverb.auAudioUnit.currentPreset!.name)"
+        let presetName = reverb.auAudioUnit.currentPreset?.name ?? "none"
+        reverbSettings += ",preset=\(presetName)"
         reverbSettings += ",wet_dry_mix=" + String(format: "%.2f", reverb.wetDryMix)
         let reverbEvent = Message.EffectSettings(EffectSettingsDescription.Reverb(reverbSettings))
 
@@ -523,17 +525,22 @@ class SampleRenderer {
 
         // Create a format for processing
         let processingFormat = inputFile!.processingFormat
-        let frameCount = UInt32(inputFile!.length)
-        let buffer = AVAudioPCMBuffer(pcmFormat: processingFormat, frameCapacity: frameCount)!
+        let totalFrames = inputFile!.length
+        guard totalFrames > 0, let frameCount = UInt32(exactly: totalFrames),
+              let buffer = AVAudioPCMBuffer(pcmFormat: processingFormat, frameCapacity: frameCount) else {
+            return
+        }
 
         // Read the entire file into the buffer
         try inputFile!.read(into: buffer, frameCount: frameCount)
+        let actualFrames = Int(buffer.frameLength)
+        guard actualFrames > 0 else { return }
 
         // Find the peak level
         guard let channelData = buffer.floatChannelData else { return }
         var maxAmplitude: Float = 0.0
 
-        for frame in 0..<Int(frameCount) {
+        for frame in 0..<actualFrames {
             for channel in 0..<Int(buffer.format.channelCount) {
                 let absAmplitude = abs(channelData[channel][frame])
                 maxAmplitude = max(maxAmplitude, absAmplitude)
@@ -544,7 +551,7 @@ class SampleRenderer {
         let gain = maxAmplitude > 0 ? 1.0 / maxAmplitude : 0.0
 
         // Apply gain to each sample
-        for frame in 0..<Int(frameCount) {
+        for frame in 0..<actualFrames {
             for channel in 0..<Int(buffer.format.channelCount) {
                 channelData[channel][frame] *= gain
             }
