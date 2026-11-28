@@ -308,7 +308,13 @@ class SampleRenderer {
     func setTempoAndTimeSignature(tempo: Double, timeSignature: TimeSignature) {
         sequencer.tempoTrack.addEvent(AVExtendedTempoEvent(tempo: tempo), at: 0.0)
 
-        let timeSignatureData = Data([ UInt8(timeSignature.notesPerBar), UInt8(timeSignature.noteValue) ])
+        let denominatorPower = UInt8(round(log2(Double(max(1, timeSignature.noteValue)))))
+        let timeSignatureData = Data([
+            UInt8(timeSignature.notesPerBar),
+            denominatorPower,
+            24,
+            8
+        ])
         sequencer.tempoTrack.addEvent(AVMIDIMetaEvent(
             type: AVMIDIMetaEvent.EventType.timeSignature,
             data: timeSignatureData),
