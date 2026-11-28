@@ -300,9 +300,7 @@ class SampleRenderer {
     func useInstrument(instrumentPack: URL, _ gainCorrection: Float?) throws {
         try sampler.loadInstrument(at: instrumentPack)
         // print("Loaded instrument at \(instrumentPack)")
-        if let gain = gainCorrection {
-            sampler.overallGain = gain
-        }
+        sampler.overallGain = gainCorrection ?? 0.0
     }
 
     func setTempoAndTimeSignature(tempo: Double, timeSignature: TimeSignature) {
