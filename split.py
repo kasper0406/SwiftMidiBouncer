@@ -39,64 +39,82 @@ def split_audio(input: Path, output: str, skip: float, duration: float):
     subprocess.run(command)
 
 def split_events(input: str, output: str, skip: float, window_duration: float):
-    idx = 0
-    collected = []
-    overflow = []
-    prev_overflow = []
+    if window_duration <= 0:
+        raise ValueError(f"window_duration must be positive, got {window_duration}")
 
     rows = []
     with open(input, mode='r', newline='') as infile:
         reader = csv.reader(infile)
         for row in reader:
-            if row[0].startswith('%'):
+            if not row or row[0].startswith('%'):
                 continue
             rows.append(row)
-    
+
+    idx = 0
+    collected = []
+    prev_overflow = []
+    overflow = []
+
+    def flush_window():
+        nonlocal idx, collected, prev_overflow, overflow
+        window_rows = []
+        next_overflow = []
+
+        for rem_dur, base_row in prev_overflow:
+            clipped_dur = min(rem_dur, window_duration)
+            emitted = base_row.copy()
+            emitted[0] = "0.00"
+            emitted[1] = f"{clipped_dur:.2f}"
+            window_rows.append(emitted)
+
+            spilled = rem_dur - window_duration
+            if spilled >= 0.005:
+                next_overflow.append((spilled, base_row))
+
+        window_rows.extend(collected)
+        next_overflow.extend(overflow)
+
+        output_filename = str(output) % idx
+        with open(output_filename, mode='w', newline='') as outfile:
+            writer = csv.writer(outfile)
+            writer.writerows(window_rows)
+
+        idx += 1
+        collected = []
+        prev_overflow = next_overflow
+        overflow = []
+
     for row in sorted(rows, key=lambda x: float(x[0])):
         row_time = float(row[0])
         row_duration = float(row[1])
         if row_time < skip:
+            spilled_past_skip = (row_time + row_duration) - skip
+            if spilled_past_skip >= 0.005:
+                prev_overflow.append((spilled_past_skip, row))
             continue
+
         start_time = idx * window_duration + skip
         split_time = (idx + 1) * window_duration + skip
-        # print(f"Time = {row_time}, duration = {row_duration}, skip = {skip}, start_time = {start_time}, split_time = {split_time}")
-        if row_time >= split_time:
-            idx += 1
-            output_filename = str(output) % (idx - 1)
-            with open(output_filename, mode='w', newline='') as outfile:
-                writer = csv.writer(outfile)
-                writer.writerows(prev_overflow + collected)
-
-            collected = []
-            prev_overflow = overflow.copy()
-            overflow = []
+        while row_time >= split_time:
+            flush_window()
             start_time = idx * window_duration + skip
             split_time = (idx + 1) * window_duration + skip
-        elif row_time + row_duration > split_time:
-            # If attack time + duration spills over, we will add an event to the next frame as well (mainly to make sure we create)
-            # csv files for all audio files
-            modified_row = row.copy()
-            modified_duration = row_duration - (split_time - row_time)
-            modified_row[0] = "0.00"
-            modified_row[1] = f"{modified_duration:.2f}"
-            overflow.append(modified_row)
+
+        clipped_dur = min(row_duration, split_time - row_time)
+        spilled = (row_time + row_duration) - split_time
+        if spilled >= 0.005:
+            overflow.append((spilled, row))
 
         modified_row = row.copy()
-        modified_time = row_time - start_time # Update the time to match
+        modified_time = max(0.0, row_time - start_time)  # Update the time to match
         modified_row[0] = f"{modified_time:.2f}"
+        modified_row[1] = f"{clipped_dur:.2f}"
         collected.append(modified_row)
-    
-    # Write the remaining output
-    output_filename = str(output) % idx
-    with open(output_filename, mode='w', newline='') as outfile:
-        writer = csv.writer(outfile)
-        writer.writerows(prev_overflow + collected)
-    
-    if len(overflow) != 0:
-        output_filename = str(output) % (idx + 1)
-        with open(output_filename, mode='w', newline='') as outfile:
-            writer = csv.writer(outfile)
-            writer.writerows(overflow)
+
+    # Write the remaining window and any multi-window overflow tails
+    flush_window()
+    while prev_overflow:
+        flush_window()
 
 class IncompleteSamples(Exception):
     def __init__(self, message: str, audio_no_csv: Set, csv_no_audio: Set):
