@@ -29,6 +29,7 @@ func play_random(partitionNumber: String, samplesPerInstrument: Int, instruments
     for instrument in instruments {
         // print("Copying instrument from \(instrument.url)")
         let instrumentCopy = try createTemporaryCopyOfFile(originalFilePath: instrument.url)
+        defer { try? FileManager.default.removeItem(at: instrumentCopy) }
         // print("Using instrument \(instrumentCopy)")
         try renderer.useInstrument(instrumentPack: instrumentCopy, instrument.gainCorrection)
 
@@ -43,9 +44,7 @@ func play_random(partitionNumber: String, samplesPerInstrument: Int, instruments
             let fileName = "\(instrumentName)_\(i)"
 
             let datasetPartition = datasetDirectory.appending(path: "\(instrumentName)_\(partitionNumber)")
-            if !FileManager.default.fileExists(atPath: datasetPartition.path) {
-                try FileManager.default.createDirectory(at: datasetPartition, withIntermediateDirectories: false)
-            }
+            try FileManager.default.createDirectory(at: datasetPartition, withIntermediateDirectories: true)
             let aacOutputFile = datasetPartition.appending(path: "\(fileName).aac")
             // let wavOutputFile = datasetPartition.appending(path: "\(fileName).wav")
             let csvOutputFile = datasetPartition.appending(path: "\(fileName).csv")
@@ -54,7 +53,7 @@ func play_random(partitionNumber: String, samplesPerInstrument: Int, instruments
             let csvString = noteEventsToCsv(events: try renderer.getStagedEvents())
             try csvString.write(to: csvOutputFile, atomically: false, encoding: .utf8)
             try renderer.generateAac(outputUrl: aacOutputFile)
-            let skipDuration = try SampleRenderer.normalizeAudioFile(audioFileUrl: aacOutputFile)
+            try SampleRenderer.normalizeAudioFile(audioFileUrl: aacOutputFile)
 
             // try renderer.generateWav(outputUrl: wavOutputFile)
             try renderer.writeMidiFile(midiFileURL: midiOutputFile)
@@ -63,8 +62,6 @@ func play_random(partitionNumber: String, samplesPerInstrument: Int, instruments
             let completionPercent = (Double(count) / Double(totalSamples)) * 100
             updateLine(with: "\(String(format: "%.3f", completionPercent))% complete")
         }
-
-        try FileManager.default.removeItem(at: instrumentCopy)
     }
 
 }

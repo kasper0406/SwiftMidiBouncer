@@ -429,7 +429,7 @@ class SampleRenderer {
         events.append(contentsOf: getEffectSettingsEvents().map({ message in MidiEvent.MessageEvent(0.0, message) }))
 
         if encounteredUnknownEvent {
-            print("Warning: Encountered unknown event")
+            fputs("Warning: Encountered unknown event\n", stderr)
             // throw NSError(domain: "SampleGenerator", code: 1, userInfo: nil)
         }
 
