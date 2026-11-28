@@ -329,9 +329,13 @@ class SampleRenderer {
         // Ensure that the note is not already being played in the desired time interval
         // If it is, we will just ignore this staged event
         var noteAlreadyPlaying = false
-        track.enumerateEvents(in: AVBeatRange(start: note.time, length: note.duration), using: { event, _, _ in
-            if let existingEvent = event as?AVMIDINoteEvent {
-                if existingEvent.key == note.key {
+        let noteStart = note.time
+        let noteEnd = note.time + note.duration
+        track.enumerateEvents(in: AVBeatRange(start: 0.0, length: max(0.0, noteEnd)), using: { event, timestamp, _ in
+            if let existingEvent = event as? AVMIDINoteEvent, existingEvent.key == note.key {
+                let existingStart = timestamp.pointee
+                let existingEnd = existingStart + existingEvent.duration
+                if existingStart < noteEnd && existingEnd > noteStart {
                     noteAlreadyPlaying = true
                     return
                 }
@@ -374,7 +378,7 @@ class SampleRenderer {
      Returns all the staged nodes ordered by the time they start playing
      */
     func getStagedEvents(trackSelect: Int = 0) throws -> [MidiEvent] {
-        if sequencer.tracks.isEmpty {
+        guard trackSelect >= 0 && trackSelect < sequencer.tracks.count else {
             return []
         }
         let track = sequencer.tracks[trackSelect]
