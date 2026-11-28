@@ -360,10 +360,14 @@ class SampleRenderer {
     }
 
     func transpose(trackSelect: Int, amount: Int) {
+        guard trackSelect >= 0 && trackSelect < sequencer.tracks.count else {
+            return
+        }
         let track = sequencer.tracks[trackSelect]
         track.enumerateEvents(in: AVBeatRange(start: 0.0, length: 999999999999.0), using: { event, _, _ in
-            if let midiEvent = event as?AVMIDINoteEvent {
-                midiEvent.key = UInt32(Int(midiEvent.key) + amount)
+            if let midiEvent = event as? AVMIDINoteEvent {
+                let shifted = min(127, max(0, Int(midiEvent.key) + amount))
+                midiEvent.key = UInt32(shifted)
             }
         })
     }
