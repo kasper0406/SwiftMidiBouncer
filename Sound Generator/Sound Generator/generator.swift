@@ -332,7 +332,7 @@ func makeIntervalsUnique(intervals: [Int]) -> [Int] {
     return unique
 }
 
-struct TimeSignature {
+struct TimeSignature: Equatable {
     var notesPerBar: Int
     var noteValue: Int
 }

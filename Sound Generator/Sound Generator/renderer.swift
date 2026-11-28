@@ -31,25 +31,40 @@ struct Note: Comparable {
     let velocity: UInt8
 
     static func <(_ note1: Note, _ note2: Note) -> Bool {
-        if note1.time == note2.time {
-            return note1.key == note2.key
+        if note1.time != note2.time {
+            return note1.time < note2.time
         }
-        return note1.time < note2.time
-    }
-
-    static func ==(_ note1: Note, _ note2: Note) -> Bool {
-        return note1.time == note2.time && note1.key == note2.key
+        if note1.key != note2.key {
+            return note1.key < note2.key
+        }
+        if note1.duration != note2.duration {
+            return note1.duration < note2.duration
+        }
+        return note1.velocity < note2.velocity
     }
 }
 
-enum EffectSettingsDescription {
+enum EffectSettingsDescription: Equatable {
     case Eq(String)
     case Compressor(String)
     case Reverb(String)
     case TimePitch(String)
+
+    func order() -> Int {
+        switch self {
+        case .Eq:
+            return 0
+        case .Compressor:
+            return 1
+        case .Reverb:
+            return 2
+        case .TimePitch:
+            return 3
+        }
+    }
 }
 
-enum Message {
+enum Message: Equatable {
     case Tempo(Double)
     case TimeSignature(TimeSignature)
     case EffectSettings(EffectSettingsDescription)
@@ -60,8 +75,8 @@ enum Message {
             return 0
         case .TimeSignature:
             return 1
-        case .EffectSettings:
-            return 2
+        case .EffectSettings(let effect):
+            return 2 + effect.order()
         }
     }
 }
@@ -95,15 +110,15 @@ enum MidiEvent: Comparable {
                 return true // `MessageEvent` goes first
             }
         }
-        return time1 <= time2
+        return time1 < time2
     }
 
     static func ==(_ event1: MidiEvent, _ event2: MidiEvent) -> Bool {
         switch (event1, event2) {
-        case let (.NoteEvent(_, note1), .NoteEvent(_, note2)):
-            return note1 == note2
+        case let (.NoteEvent(ts1, note1), .NoteEvent(ts2, note2)):
+            return ts1 == ts2 && note1 == note2
         case let (.MessageEvent(ts1, msg1), .MessageEvent(ts2, msg2)):
-            return ts1 == ts2 && msg1.order() == msg2.order()
+            return ts1 == ts2 && msg1 == msg2
         default:
             return false
         }
