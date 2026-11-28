@@ -473,8 +473,10 @@ class SampleRenderer {
 
         sequencer.currentPositionInSeconds = 0
         var maxTrackLengthInSeconds = 0.0
+        let hasSoloedTrack = sequencer.tracks.contains { $0.isSoloed }
         sequencer.tracks.forEach { track in
-            if track.isMuted {
+            let isActive = !track.isMuted && (!hasSoloedTrack || track.isSoloed)
+            if !isActive {
                 track.destinationAudioUnit = nil
             } else {
                 track.destinationAudioUnit = sampler
