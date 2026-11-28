@@ -270,7 +270,7 @@ enum Mode: CaseIterable {
         case .mixolydian:
             return [ 11: 10 ] // Flatten B
         case .aeolian:
-            return [ 5: 4, 11: 10, 9: 8 ] // Flatten E, B, A
+            return [ 4: 3, 9: 8, 11: 10 ] // Flatten E, A, B
         case .locrian:
             return [ 2: 1, 4: 3, 7: 6, 9: 8, 11: 10 ] // Flatten G, A, B, D, E
         }
@@ -312,7 +312,7 @@ func convertToInstrumentKeys(startingKey: Int, middleKey: Int, instrumentSpec: I
 func uniformRandomKeys(instrumentSpec: InstrumentSpec) -> [Int] {
     let length = Int.random(in: 1...14)
     var keys: [Int] = []
-    for i in 0...length {
+    for _ in 0..<length {
         keys.append(Int.random(in: instrumentSpec.keyRange))
     }
     return keys
@@ -358,10 +358,10 @@ func randomSampleByElementWeight(values: [Double]) -> Double? {
 
 func selectElement<T>(from elements: [T], basedOn probabilities: [Double]) -> T? {
     // Check if the number of elements matches the number of probabilities
-    guard elements.count == probabilities.count else { return nil }
+    guard !elements.isEmpty, elements.count == probabilities.count else { return nil }
 
-    // Generate a random number between 0 and 1
-    let randomNumber = Double.random(in: 0...1)
+    // Generate a random number in [0, 1)
+    let randomNumber = Double.random(in: 0..<1)
 
     // Iterate through the probabilities
     var cumulativeProbability = 0.0
@@ -374,8 +374,8 @@ func selectElement<T>(from elements: [T], basedOn probabilities: [Double]) -> T?
         }
     }
 
-    // In case no element is selected (should not happen if probabilities sum to 1)
-    return nil
+    // Fallback in case floating-point rounding leaves cumulativeProbability slightly below 1.0
+    return elements.last
 }
 
 func beatsFromNoteValue(noteValue: Double, timeSignature: TimeSignature) -> Double {
@@ -394,7 +394,7 @@ func measureFromTime(_ time: Double, _ timeSignature: TimeSignature) -> Int {
 
 func humanizeEvents(_ events: [Note], tempo: Double) -> [Note] {
     let stdDivInSeconds = sqrt(Double.random(in: 0.0..<0.3))
-    let stdDiv = stdDivInSeconds / (tempo / 60.0)
+    let stdDiv = stdDivInSeconds * (tempo / 60.0)
 
     var humanized: [Note] = []
     for event in events {
@@ -493,7 +493,7 @@ class EventGenerator {
         if events.isEmpty {
             // What a hack, but I don't bother fixing it in a nicer way...
             // This should happen quite very rarely to not be a perf or stack concern
-            return generate(timeSignature: timeSignature, tempo: tempo, instrumentSpec: instrumentSpec)
+            return generate(timeSignature: timeSignature, tempo: tempo, instrumentSpec: instrumentSpec, maxDuration: maxDuration)
         }
 
         return humanizeEvents(events, tempo: tempo)
@@ -521,13 +521,15 @@ class EventGenerator {
         var currentlyPlayingKeys: [ Int: Double ] = [:]
         let repeatedKeys = (0..<10).flatMap { _ in keys } // Repeat the keys to not run out
         if playType == PlayType.harmonicChord {
-            let numNotesInChords = Int.random(in: 2...5)
-            for key in repeatedKeys[0..<numNotesInChords] {
-                let velocity = UInt8.random(in: 30..<128)
-                let noteValue = selectElement(from: noteValues, basedOn: noteValueDist)!
-                let durationInBeats = beatsFromNoteValue(noteValue: noteValue, timeSignature: timeSignature)
+            if time < maxDurationInBeats {
+                let numNotesInChords = Int.random(in: 2...5)
+                for key in repeatedKeys[0..<numNotesInChords] {
+                    let velocity = UInt8.random(in: 30..<128)
+                    let noteValue = selectElement(from: noteValues, basedOn: noteValueDist)!
+                    let durationInBeats = beatsFromNoteValue(noteValue: noteValue, timeSignature: timeSignature)
 
-                events.append(Note(time: time, duration: durationInBeats, key: UInt8(key), velocity: velocity))
+                    events.append(Note(time: time, duration: durationInBeats, key: UInt8(key), velocity: velocity))
+                }
             }
         } else {
             for key in repeatedKeys {
